@@ -1,6 +1,6 @@
 
 import { describe, expect, it } from "vitest";
-import { detectUserRoles } from "../userRoles";
+import { detectUserRoles, isBotUser } from "../userRoles";
 
 describe("User Roles Detection", () => {
   it("detects moderator", () => {
@@ -65,5 +65,14 @@ describe("User Roles Detection", () => {
     const result = detectUserRoles([]);
 
     expect(result.roles).toEqual([]);
+  });
+});
+
+describe("bot identification", () => {
+  it("recognizes known accounts and bot badges independently", () => {
+    expect(isBotUser("NightBot", [])).toBe(true);
+    expect(isBotUser("some_account", ["Chat Bot"])).toBe(true);
+    expect(isBotUser("some_account", [])).toBe(false);
+    expect(isBotUser("notnightbot", [])).toBe(false);
   });
 });

@@ -1,10 +1,25 @@
 
 import { useEffect, useState } from "react";
 import "./App.scss";
+import { Checkbox } from "./components/Checkbox";
+import { Select } from "./components/Select";
+import { Statistics } from "./components/Statistics";
+import { WatchStatistics } from "./components/WatchStatistics";
+import { PipSettings } from "./components/PipSettings";
 
 type Mode = "clean" | "smart" | "highlight";
 type Language = "ru" | "en";
-type Tab = "general" | "filters" | "content" | "roles";
+type Tab = "general" | "filters" | "cleanup" | "content" | "roles" | "appearance" | "tools" | "statistics" | "watch-statistics" | "pip";
+type Category = "general" | "intelligence" | "appearance" | "filtering" | "tools" | "statistics";
+
+type NavigationGroup = {
+  key: Category;
+  label: string;
+  items: {
+    key: Tab;
+    label: string;
+  }[];
+};
 type ContentMatchMode = "contains" | "whole-word";
 type ContentFilterRule = {
   id: string;
@@ -17,6 +32,7 @@ type Filters = {
   questions: boolean;
   highlights: boolean;
   hideSpammers: boolean;
+  hideBots: boolean;
 };
 
 type UserRoles = {
@@ -30,8 +46,18 @@ type UserRoles = {
 
 type ChatSettings = {
   mode: Mode;
+  language: Language;
   filters: Filters;
   roles: UserRoles;
+  quickCopy: boolean;
+  hideBadges: boolean;
+  hideEmotes: boolean;
+  hideEmoji: boolean;
+  repeatLabels: boolean;
+  antiPaste: boolean;
+  antiPasteWindowSeconds: number;
+  hideCookieBanner: boolean;
+  blacklist: string[];
 };
 
 const STORAGE_KEY = "smart-chat-settings";
@@ -40,11 +66,13 @@ const CONTENT_RULES_KEY = "smart-chat-content-rules";
 
 const DEFAULT_SETTINGS: ChatSettings = {
   mode: "smart",
+  language: "ru",
   filters: {
     spam: true,
     questions: true,
     highlights: true,
     hideSpammers: false,
+    hideBots: false,
   },
   roles: {
     enabled: true,
@@ -54,6 +82,15 @@ const DEFAULT_SETTINGS: ChatSettings = {
     staff: true,
     bot: true,
   },
+  quickCopy: true,
+  hideBadges: false,
+  hideEmotes: false,
+  hideEmoji: false,
+  repeatLabels: true,
+  antiPaste: true,
+  antiPasteWindowSeconds: 7,
+  hideCookieBanner: false,
+  blacklist: [],
 };
 
 const translations = {
@@ -62,6 +99,11 @@ const translations = {
     subtitle: "Настрой чат под себя",
     general: "Общие",
     filtersTab: "Фильтры",
+    cleanupTab: "Очистка",
+    cleanupTitle: "Очистка чата",
+    cleanupDescription: "Скрывай системные элементы Twitch, которые мешают просмотру",
+    hideCookieBanner: "Скрывать баннер cookies",
+    hideCookieBannerDescription: "Скрывает окно согласия на cookie-файлы Twitch без выбора настроек за тебя",
     rolesTab: "Роли",
     contentTab: "Слова",
     contentTitle: "Фильтр содержимого",
@@ -74,7 +116,6 @@ const translations = {
     emptyRules: "Пока нет правил фильтрации",
     removeRule: "Удалить правило",
     duplicateRule: "Такое правило уже есть",
-    ruleHint: "Регистр не учитывается. Правила применяются сразу во всех режимах.",
     mode: "Режим работы",
     modes: {
       clean: "Чистый",
@@ -91,10 +132,18 @@ const translations = {
     filters: "Фильтрация сообщений",
     spam: "Спам и повторы",
     spamDescription: "Находит повторяющиеся и подозрительные сообщения",
+    repeatLabels: "Показывать метки повторов",
+    repeatLabelsDescription: "Отображает REPEAT и SPAM рядом с именами пользователей",
+    antiPaste: "Анти-паста",
+    antiPasteDescription: "Находит одинаковые сообщения от разных пользователей",
+    antiPasteWindow: "Интервал обнаружения",
+    antiPasteWindowDescription: "Максимальное время между одинаковыми сообщениями",
     questions: "Вопросы",
     questionsDescription: "Выделяет вопросы и просьбы зрителей",
     highlights: "Важные сообщения",
     highlightsDescription: "Подсвечивает полезные сообщения и реакции",
+    hideBots: "Скрывать сообщения ботов",
+    hideBotsDescription: "Скрывает сообщения известных ботов и аккаунтов с меткой бота",
     hideSpammers: "Скрывать спамеров",
     hideSpammersDescription: "Скрывает новые сообщения пользователей с меткой SPAM",
     roles: "Роли пользователей",
@@ -106,12 +155,37 @@ const translations = {
     vip: "VIP",
     staff: "Сотрудник Twitch",
     bot: "Бот",
+    appearanceTab: "Вид",
+    toolsTab: "Инструменты",
+    appearanceTitle: "Внешний вид чата",
+    appearanceDescription: "Убери визуальные элементы, которые мешают читать чат",
+    hideBadges: "Скрывать значки",
+    hideBadgesDescription: "Скрывает оригинальные значки Twitch рядом с именами",
+    hideEmotes: "Скрывать графические эмоты",
+    hideEmotesDescription: "Скрывает эмоты Twitch и сторонних расширений",
+    hideEmoji: "Скрывать эмодзи",
+    hideEmojiDescription: "Скрывает обычные Unicode-эмодзи в тексте",
+    toolsTitle: "Инструменты сообщений",
+    toolsDescription: "Дополнительные действия и локальные настройки пользователей",
+    quickCopy: "Быстрое копирование",
+    quickCopyDescription: "Добавляет кнопку копирования рядом с именем автора",
+    blacklistTitle: "Локальный чёрный список",
+    blacklistDescription: "Сообщения этих пользователей будут скрыты только у тебя",
+    blacklistPlaceholder: "Имя пользователя Twitch",
+    addUser: "Добавить",
+    emptyBlacklist: "Чёрный список пуст",
+    removeUser: "Удалить пользователя",
   },
   en: {
     title: "Settings",
     subtitle: "Make chat your own",
     general: "General",
     filtersTab: "Filters",
+    cleanupTab: "Cleanup",
+    cleanupTitle: "Chat cleanup",
+    cleanupDescription: "Hide Twitch system elements that get in the way",
+    hideCookieBanner: "Hide cookie banner",
+    hideCookieBannerDescription: "Hides the Twitch cookie consent banner without choosing preferences for you",
     rolesTab: "Roles",
     contentTab: "Words",
     contentTitle: "Content filter",
@@ -124,7 +198,6 @@ const translations = {
     emptyRules: "No filtering rules yet",
     removeRule: "Remove rule",
     duplicateRule: "This rule already exists",
-    ruleHint: "Case-insensitive. Rules apply in every chat mode.",
     mode: "Operating mode",
     modes: {
       clean: "Clean",
@@ -141,10 +214,18 @@ const translations = {
     filters: "Message filtering",
     spam: "Spam and repetition",
     spamDescription: "Detects repeated and suspicious messages",
+    repeatLabels: "Show repeat labels",
+    repeatLabelsDescription: "Displays REPEAT and SPAM next to usernames",
+    antiPaste: "Copy-pasta detection",
+    antiPasteDescription: "Detects identical messages from different users",
+    antiPasteWindow: "Detection interval",
+    antiPasteWindowDescription: "Maximum time between identical messages",
     questions: "Questions",
     questionsDescription: "Highlights viewer questions and requests",
     highlights: "Important messages",
     highlightsDescription: "Highlights useful messages and reactions",
+    hideBots: "Hide bot messages",
+    hideBotsDescription: "Hides messages from known bots and accounts with a bot badge",
     hideSpammers: "Hide spammers",
     hideSpammersDescription: "Hides new messages from users marked as SPAM",
     roles: "User roles",
@@ -156,6 +237,26 @@ const translations = {
     vip: "VIP",
     staff: "Twitch staff",
     bot: "Bot",
+    appearanceTab: "Appearance",
+    toolsTab: "Tools",
+    appearanceTitle: "Chat appearance",
+    appearanceDescription: "Hide visual elements that make chat harder to read",
+    hideBadges: "Hide badges",
+    hideBadgesDescription: "Hides original Twitch badges next to usernames",
+    hideEmotes: "Hide graphic emotes",
+    hideEmotesDescription: "Hides Twitch and third-party extension emotes",
+    hideEmoji: "Hide emoji",
+    hideEmojiDescription: "Hides regular Unicode emoji in message text",
+    toolsTitle: "Message tools",
+    toolsDescription: "Extra actions and local user controls",
+    quickCopy: "Quick Copy",
+    quickCopyDescription: "Adds a copy button next to the message author",
+    blacklistTitle: "Local blacklist",
+    blacklistDescription: "Messages from these users will be hidden only for you",
+    blacklistPlaceholder: "Twitch username",
+    addUser: "Add user",
+    emptyBlacklist: "Blacklist is empty",
+    removeUser: "Remove user",
   },
 };
 
@@ -166,8 +267,20 @@ function App() {
   });
 
   const [tab, setTab] = useState<Tab>("general");
+  const [category, setCategory] = useState<Category>("general");
   const [filters, setFilters] = useState<Filters>(DEFAULT_SETTINGS.filters);
   const [roles, setRoles] = useState<UserRoles>(DEFAULT_SETTINGS.roles);
+  const [quickCopy, setQuickCopy] = useState(DEFAULT_SETTINGS.quickCopy);
+  const [hideBadges, setHideBadges] = useState(DEFAULT_SETTINGS.hideBadges);
+  const [hideEmotes, setHideEmotes] = useState(DEFAULT_SETTINGS.hideEmotes);
+  const [hideEmoji, setHideEmoji] = useState(DEFAULT_SETTINGS.hideEmoji);
+  const [repeatLabels, setRepeatLabels] = useState(DEFAULT_SETTINGS.repeatLabels);
+  const [antiPaste, setAntiPaste] = useState(DEFAULT_SETTINGS.antiPaste);
+  const [antiPasteWindowSeconds, setAntiPasteWindowSeconds] = useState(DEFAULT_SETTINGS.antiPasteWindowSeconds);
+  const [hideCookieBanner, setHideCookieBanner] = useState(DEFAULT_SETTINGS.hideCookieBanner);
+  const [blacklist, setBlacklist] = useState<string[]>(DEFAULT_SETTINGS.blacklist);
+  const [newBlacklistUser, setNewBlacklistUser] = useState("");
+  const [blacklistError, setBlacklistError] = useState("");
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   const [contentRules, setContentRules] = useState<ContentFilterRule[]>([]);
   const [contentRulesLoaded, setContentRulesLoaded] = useState(false);
@@ -188,6 +301,10 @@ function App() {
       const saved = result[STORAGE_KEY] as Partial<ChatSettings> | undefined;
 
       if (saved) {
+        if (saved.language === "ru" || saved.language === "en") {
+          setLanguage(saved.language);
+        }
+
         if (
           saved.mode === "clean" ||
           saved.mode === "smart" ||
@@ -202,6 +319,7 @@ function App() {
             questions: saved.filters.questions ?? true,
             highlights: saved.filters.highlights ?? true,
             hideSpammers: saved.filters.hideSpammers ?? false,
+            hideBots: saved.filters.hideBots ?? false,
           });
         }
 
@@ -215,6 +333,28 @@ function App() {
             bot: saved.roles.bot ?? true,
           });
         }
+
+        setQuickCopy(saved.quickCopy ?? true);
+        setHideBadges(saved.hideBadges ?? false);
+        setHideEmotes(saved.hideEmotes ?? false);
+        setHideEmoji(saved.hideEmoji ?? false);
+        setRepeatLabels(saved.repeatLabels ?? true);
+        setAntiPaste(saved.antiPaste ?? true);
+        setHideCookieBanner(saved.hideCookieBanner ?? false);
+        setAntiPasteWindowSeconds(
+          typeof saved.antiPasteWindowSeconds === "number" &&
+          saved.antiPasteWindowSeconds >= 5 &&
+          saved.antiPasteWindowSeconds <= 10
+            ? saved.antiPasteWindowSeconds
+            : 7
+        );
+        setBlacklist(
+          Array.isArray(saved.blacklist)
+            ? saved.blacklist.filter((name): name is string =>
+                typeof name === "string" && name.trim().length > 0
+              ).map((name) => name.trim().toLowerCase())
+            : []
+        );
       }
 
       setSettingsLoaded(true);
@@ -226,8 +366,18 @@ function App() {
 
     const settings: ChatSettings = {
       mode,
+      language,
       filters,
       roles,
+      quickCopy,
+      hideBadges,
+      hideEmotes,
+      hideEmoji,
+      repeatLabels,
+      antiPaste,
+      antiPasteWindowSeconds,
+      hideCookieBanner,
+      blacklist,
     };
 
     chrome.storage.local.set(
@@ -241,7 +391,7 @@ function App() {
         console.info("[Smart Chat] Settings saved:", settings);
       }
     );
-  }, [mode, filters, roles, settingsLoaded]);
+  }, [mode, language, filters, roles, quickCopy, hideBadges, hideEmotes, hideEmoji, repeatLabels, antiPaste, antiPasteWindowSeconds, hideCookieBanner, blacklist, settingsLoaded]);
 
   useEffect(() => {
     chrome.storage.local.get(CONTENT_RULES_KEY, (result) => {
@@ -334,6 +484,43 @@ function App() {
     }));
   };
 
+  const addBlacklistUser = () => {
+    const username = newBlacklistUser.trim().replace(/^@/, "").toLowerCase();
+    if (!username) return;
+
+    if (!/^[a-z0-9_]{1,25}$/.test(username)) {
+      setBlacklistError(language === "ru"
+        ? "Введи корректный Twitch-логин"
+        : "Enter a valid Twitch username");
+      return;
+    }
+
+    if (blacklist.includes(username)) {
+      setBlacklistError(language === "ru"
+        ? "Этот пользователь уже в списке"
+        : "This user is already on the list");
+      return;
+    }
+
+    setBlacklist((current) => [...current, username]);
+    setNewBlacklistUser("");
+    setBlacklistError("");
+  };
+
+  const removeBlacklistUser = (username: string) => {
+    setBlacklist((current) => current.filter((name) => name !== username));
+  };
+
+  const toggleAppearance = (key: "hideBadges" | "hideEmotes" | "hideEmoji") => {
+    const values = { hideBadges, hideEmotes, hideEmoji };
+    const setters = {
+      hideBadges: setHideBadges,
+      hideEmotes: setHideEmotes,
+      hideEmoji: setHideEmoji,
+    };
+    setters[key](!values[key]);
+  };
+
   const addContentRule = () => {
     const value = newRule.trim();
     if (!value) return;
@@ -386,52 +573,128 @@ function App() {
     { key: "questions", title: t.questions, description: t.questionsDescription },
     { key: "highlights", title: t.highlights, description: t.highlightsDescription },
     { key: "hideSpammers", title: t.hideSpammers, description: t.hideSpammersDescription },
+    { key: "hideBots", title: t.hideBots, description: t.hideBotsDescription },
   ];
 
-  const tabs: { key: Tab; label: string; icon: string }[] = [
-    { key: "general", label: t.general, icon: "sliders" },
-    { key: "filters", label: t.filtersTab, icon: "filter" },
-    { key: "content", label: t.contentTab, icon: "ban" },
-    { key: "roles", label: t.rolesTab, icon: "users" },
+  const navigation: NavigationGroup[] = [
+    {
+      key: "general",
+      label: language === "ru" ? "Основные" : "General",
+      items: [
+        {
+          key: "general",
+          label: language === "ru" ? "Общие" : "Overview",
+        },
+      ],
+    },
+    {
+      key: "intelligence",
+      label: language === "ru" ? "Анализ чата" : "Chat Intelligence",
+      items: [
+        {
+          key: "filters",
+          label: language === "ru" ? "Фильтры чата" : "Chat filters",
+        },
+      ],
+    },
+    {
+      key: "appearance",
+      label: language === "ru" ? "Внешний вид" : "Appearance",
+      items: [
+        {
+          key: "roles",
+          label: language === "ru" ? "Роли пользователей" : "User roles",
+        },
+        {
+          key: "appearance",
+          label: language === "ru" ? "Элементы чата" : "Chat elements",
+        },
+      ],
+    },
+    {
+      key: "filtering",
+      label: language === "ru" ? "Фильтрация" : "Filtering",
+      items: [
+        {
+          key: "content",
+          label: language === "ru" ? "Слова и символы" : "Words and symbols",
+        },
+      ],
+    },
+    {
+      key: "statistics",
+      label: language === "ru" ? "Статистика" : "Statistics",
+      items: [
+        { key: "statistics", label: language === "ru" ? "Обзор" : "Overview" },
+        { key: "watch-statistics", label: language === "ru" ? "Время просмотра" : "Watch time" },
+      ],
+    },
+    {
+      key: "tools",
+      label: language === "ru" ? "Инструменты" : "Tools",
+      items: [
+        {
+          key: "tools",
+          label: language === "ru" ? "Инструменты сообщений" : "Message tools",
+        },
+        { key: "pip", label: "Picture-in-Picture" },
+        {
+          key: "cleanup",
+          label: language === "ru" ? "Очистка Twitch" : "Twitch cleanup",
+        },
+      ],
+    },
   ];
+
+  const selectTab = (nextTab: Tab, nextCategory: Category) => {
+    setTab(nextTab);
+    setCategory(nextCategory);
+  };
 
   return (
     <main className="app">
       <header className="header">
         <div className="brand">
-          <div className="brand-icon" aria-hidden="true">
-            <img
-    src="/smart-chat-source.png"
-    alt="Smart Chat"
-  />
-          </div>
           <span className="brand-name">Smart Chat</span>
         </div>
-
-        <span className="version-badge">1.0.0</span>
       </header>
 
-      <nav className="tabs" aria-label={t.title}>
-        {tabs.map((item) => (
-          <button
-            type="button"
-            key={item.key}
-            className={`tab ${tab === item.key ? "active" : ""}`}
-            onClick={() => setTab(item.key)}
-            aria-pressed={tab === item.key}
-          >
-            <span className={`tab-icon icon-${item.icon}`} aria-hidden="true">
-              {item.icon === "sliders" && "☷"}
-              {item.icon === "filter" && "▽"}
-              {item.icon === "users" && "♙"}
-              {item.icon === "ban" && "⊘"}
-            </span>
-            {item.label}
-          </button>
-        ))}
-      </nav>
+      <div className="settings-layout">
+        <nav className="sidebar" aria-label={t.title}>
+          {navigation.map((group) => (
+            <div className="sidebar-group" key={group.key}>
+              <button
+                type="button"
+                className={`sidebar-category ${category === group.key ? "active" : ""}`}
+                onClick={() => selectTab(group.items[0].key, group.key)}
+                aria-pressed={category === group.key}
+              >
+                {group.label}
+              </button>
 
-      <div className="content" key={tab}>
+              <div className="sidebar-subcategories">
+                {group.items.map((item) => (
+                  <button
+                    type="button"
+                    key={item.key}
+                    className={`sidebar-subcategory ${tab === item.key ? "active" : ""}`}
+                    onClick={() => selectTab(item.key, group.key)}
+                    aria-current={tab === item.key ? "page" : undefined}
+                  >
+                    <span className="sidebar-indicator" aria-hidden="true" />
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
+
+        <div className="content" key={tab}>
+        {tab === "pip" && <PipSettings language={language} />}
+        {tab === "statistics" && <Statistics language={language} />}
+        {tab === "watch-statistics" && <WatchStatistics language={language} />}
+
         {tab === "general" && (
           <>
             <section className="panel">
@@ -502,7 +765,7 @@ function App() {
                 <p>{language === "ru" ? "Управляй обработкой сообщений" : "Control how messages are processed"}</p>
               </div>
               <span className="panel-count">
-                {Object.values(filters).filter(Boolean).length}/4
+                {Object.values(filters).filter(Boolean).length}/5
               </span>
             </div>
 
@@ -525,6 +788,84 @@ function App() {
                   </button>
                 </div>
               ))}
+
+              <div className="setting">
+                <div className="setting-copy">
+                  <span className="setting-name">{t.repeatLabels}</span>
+                  <span className="setting-description">{t.repeatLabelsDescription}</span>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle ${repeatLabels ? "active" : ""}`}
+                  onClick={() => setRepeatLabels((current) => !current)}
+                  aria-label={t.repeatLabels}
+                  aria-pressed={repeatLabels}
+                >
+                  <span />
+                </button>
+              </div>
+
+              <div className="setting">
+                <div className="setting-copy">
+                  <span className="setting-name">{t.antiPaste}</span>
+                  <span className="setting-description">{t.antiPasteDescription}</span>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle ${antiPaste ? "active" : ""}`}
+                  onClick={() => setAntiPaste((current) => !current)}
+                  aria-label={t.antiPaste}
+                  aria-pressed={antiPaste}
+                >
+                  <span />
+                </button>
+              </div>
+
+              {antiPaste && (
+                <div className="setting">
+                  <div className="setting-copy">
+                    <span className="setting-name">{t.antiPasteWindow}</span>
+                    <span className="setting-description">{t.antiPasteWindowDescription}</span>
+                  </div>
+                  <Select
+                    value={String(antiPasteWindowSeconds)}
+                    onChange={(value) => setAntiPasteWindowSeconds(Number(value))}
+                    label={t.antiPasteWindow}
+                    options={[5, 6, 7, 8, 9, 10].map((seconds) => ({
+                      value: String(seconds),
+                      label: `${seconds} s`,
+                    }))}
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {tab === "cleanup" && (
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2>{t.cleanupTitle}</h2>
+                <p>{t.cleanupDescription}</p>
+              </div>
+              <span className="panel-count">{hideCookieBanner ? "1/1" : "0/1"}</span>
+            </div>
+
+            <div className="setting">
+              <div className="setting-copy">
+                <span className="setting-name">{t.hideCookieBanner}</span>
+                <span className="setting-description">{t.hideCookieBannerDescription}</span>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${hideCookieBanner ? "active" : ""}`}
+                onClick={() => setHideCookieBanner((current) => !current)}
+                aria-label={t.hideCookieBanner}
+                aria-pressed={hideCookieBanner}
+              >
+                <span />
+              </button>
             </div>
           </section>
         )}
@@ -616,11 +957,6 @@ function App() {
                 {ruleError && <p className="rule-error">{ruleError}</p>}
               </div>
             </section>
-
-            <div className="info-note content-rule-note">
-              <span className="info-icon">i</span>
-              <p>{t.ruleHint}</p>
-            </div>
           </>
         )}
 
@@ -666,8 +1002,7 @@ function App() {
                       {option.label}
                     </span>
 
-                    <input
-                      type="checkbox"
+                    <Checkbox
                       checked={roles[option.key]}
                       disabled={!roles.enabled}
                       onChange={() => toggleRole(option.key)}
@@ -676,17 +1011,142 @@ function App() {
                 ))}
               </div>
             </section>
-
-            <div className="info-note">
-              <span className="info-icon">i</span>
-              <p>
-                {language === "ru"
-                  ? "Smart Chat не изменяет оригинальные значки Twitch. Метки расширения отображаются рядом с ними."
-                  : "Smart Chat does not modify original Twitch badges. Extension labels appear next to them."}
-              </p>
-            </div>
           </>
         )}
+
+        {tab === "appearance" && (
+          <section className="panel">
+            <div className="panel-heading">
+              <div>
+                <h2>{t.appearanceTitle}</h2>
+                <p>{t.appearanceDescription}</p>
+              </div>
+              <span className="panel-count">
+                {[hideBadges, hideEmotes, hideEmoji].filter(Boolean).length}/3
+              </span>
+            </div>
+
+            <div className="settings-list">
+              {([
+                { key: "hideBadges" as const, title: t.hideBadges, description: t.hideBadgesDescription },
+                { key: "hideEmotes" as const, title: t.hideEmotes, description: t.hideEmotesDescription },
+                { key: "hideEmoji" as const, title: t.hideEmoji, description: t.hideEmojiDescription },
+              ]).map((option) => {
+                const value = option.key === "hideBadges"
+                  ? hideBadges
+                  : option.key === "hideEmotes"
+                    ? hideEmotes
+                    : hideEmoji;
+
+                return (
+                  <div className="setting" key={option.key}>
+                    <div className="setting-copy">
+                      <span className="setting-name">{option.title}</span>
+                      <span className="setting-description">{option.description}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className={`toggle ${value ? "active" : ""}`}
+                      onClick={() => toggleAppearance(option.key)}
+                      aria-label={option.title}
+                      aria-pressed={value}
+                    >
+                      <span />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {tab === "tools" && (
+          <>
+            <section className="panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>{t.toolsTitle}</h2>
+                  <p>{t.toolsDescription}</p>
+                </div>
+              </div>
+
+              <div className="setting">
+                <div className="setting-copy">
+                  <span className="setting-name">{t.quickCopy}</span>
+                  <span className="setting-description">{t.quickCopyDescription}</span>
+                </div>
+                <button
+                  type="button"
+                  className={`toggle ${quickCopy ? "active" : ""}`}
+                  onClick={() => setQuickCopy((current) => !current)}
+                  aria-label={t.quickCopy}
+                  aria-pressed={quickCopy}
+                >
+                  <span />
+                </button>
+              </div>
+            </section>
+
+            <section className="panel blacklist-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>{t.blacklistTitle}</h2>
+                  <p>{t.blacklistDescription}</p>
+                </div>
+                <span className="panel-count">{blacklist.length}</span>
+              </div>
+
+              <div className="blacklist-editor">
+                <input
+                  className="rule-input"
+                  type="text"
+                  value={newBlacklistUser}
+                  placeholder={t.blacklistPlaceholder}
+                  maxLength={25}
+                  onChange={(event) => {
+                    setNewBlacklistUser(event.target.value);
+                    setBlacklistError("");
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter") addBlacklistUser();
+                  }}
+                />
+                <button
+                  type="button"
+                  className="add-rule-button"
+                  onClick={addBlacklistUser}
+                  disabled={!newBlacklistUser.trim()}
+                >
+                  <span>+</span>
+                  {t.addUser}
+                </button>
+                {blacklistError && <p className="rule-error">{blacklistError}</p>}
+              </div>
+
+              {blacklist.length === 0 ? (
+                <div className="empty-rules">{t.emptyBlacklist}</div>
+              ) : (
+                <div className="blacklist-list">
+                  {blacklist.map((username) => (
+                    <div className="blacklist-item" key={username}>
+                      <span>{username}</span>
+                      <button
+                        type="button"
+                        className="remove-rule"
+                        onClick={() => removeBlacklistUser(username)}
+                        aria-label={`${t.removeUser}: ${username}`}
+                        title={t.removeUser}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
+        )}
+        </div>
       </div>
     </main>
   );

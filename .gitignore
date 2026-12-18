@@ -10,3 +10,8 @@ coverage/
 .DS_Store
 Thumbs.db
 "@ | Set-Content .gitignore
+Smart-Chat-Tests.zip
+1.0.0.zip
+smart-chat.zip
+__tests__/
+src/engine/__tests__/userRoles.test.ts

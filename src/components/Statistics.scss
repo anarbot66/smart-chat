@@ -1,0 +1,90 @@
+.statistics-list {
+  margin: 0;
+  border-top: 1px solid var(--border);
+
+  > div {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 32px;
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+
+    &:last-child { border-bottom: 0; }
+  }
+
+  dt { color: var(--secondary); }
+  dd {
+    margin: 0;
+    color: var(--text);
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .statistics-subrow {
+    padding-left: 9px;
+    font-size: 10px;
+  }
+}
+
+.statistics-empty,
+.statistics-hint {
+  color: var(--secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.statistics-watch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 34px;
+  color: var(--secondary);
+  font-size: 11px;
+
+  strong {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.watch-total {
+  color: var(--text);
+  font-size: 23px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.watch-channel-list {
+  margin-top: 10px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+
+  button {
+    min-height: 32px;
+    padding: 0 9px;
+    border: 1px solid #444;
+    border-radius: 7px;
+    background: #202020;
+    color: var(--text);
+    font-size: 11px;
+    cursor: pointer;
+
+    &:hover { background: #303030; border-color: #777; }
+  }
+}
+
+.backup-preview {
+  margin-top: 10px;
+  color: var(--secondary);
+  font-size: 10px;
+  line-height: 1.5;
+}

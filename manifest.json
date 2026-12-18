@@ -35,5 +35,9 @@
       "js": ["src/content.ts"],
       "run_at": "document_idle"
     }
-  ]
+  ],
+  "background": {
+    "service_worker": "src/statisticsWorker.ts",
+    "type": "module"
+  }
 }
