@@ -1,4 +1,6 @@
 import { createPictureInPicture } from "./pictureInPicture";
+import { BADGE_SELECTOR, findChatParts, isChatLine, MESSAGE_SELECTOR, readChatBody } from "./engine/chatDom";
+import { scheduleEmojiVisibility } from "./engine/chatEmoji";
 import { WATCH_HEARTBEAT_MS } from "./engine/watchTime";
 import type { WatchInterval } from "./engine/watchTime";
 
@@ -38,7 +40,6 @@ type ChatMessage = {
   timestamp: number;
 };
 
-type Mode = "clean" | "smart" | "highlight";
 type Language = "ru" | "en";
 
 type Filters = {
@@ -59,7 +60,6 @@ type UserRolesSettings = {
 };
 
 type ChatSettings = {
-  mode: Mode;
   language: Language;
   filters: Filters;
   roles: UserRolesSettings;
@@ -92,7 +92,6 @@ const DEFAULT_ROLES: UserRolesSettings = {
 };
 
 const DEFAULT_SETTINGS: ChatSettings = {
-  mode: "smart",
   language: "ru",
   filters: {
     spam: true,
@@ -113,14 +112,12 @@ const DEFAULT_SETTINGS: ChatSettings = {
   blacklist: [],
 };
 
-const MESSAGE_SELECTOR = '[data-a-target="chat-line-message"]';
 
 const HIDDEN_SPAM_CLASS = "smart-chat-hidden-spam";
 const HIDDEN_CONTENT_CLASS = "smart-chat-hidden-content";
 const HIDDEN_BLACKLIST_CLASS = "smart-chat-hidden-blacklist";
 const HIDDEN_BOT_CLASS = "smart-chat-hidden-bot";
 const QUICK_COPY_ATTRIBUTE = "data-smart-chat-copy";
-const EMOJI_ATTRIBUTE = "data-smart-chat-emoji";
 
 const HIGHLIGHT_CLASS = "smart-chat-highlight";
 const HIGHLIGHT_ATTRIBUTE = "data-smart-chat-highlight";
@@ -171,7 +168,7 @@ function sendStatistics(channel: string | null, events: StatEvent[]) {
   const time = Date.now();
   statsDelivery = statsDelivery.then(async () => {
     await chrome.runtime.sendMessage({ type: "smart-chat-stats-update", channel, events, time });
-  }).catch((error) => console.warn("[Smart Chat] Statistics delivery failed", error));
+  }).catch(() => undefined);
 }
 
 function syncStatisticsChannel() {
@@ -204,7 +201,7 @@ function recordStatistics(message: ChatMessage, analysis: MessageAnalysis) {
   const content = classes.contains(HIDDEN_CONTENT_CLASS);
   const blacklist = classes.contains(HIDDEN_BLACKLIST_CLASS);
   const bot = classes.contains(HIDDEN_BOT_CLASS);
-  const emotes = message.element.querySelectorAll<HTMLImageElement>('[data-a-target="chat-message-text"] img');
+  const emotes = findChatParts(message.element)?.body.querySelectorAll<HTMLImageElement>("img") ?? [];
   const emoteText = Array.from(emotes, (image) => image.alt).filter(Boolean).join(" ");
   const emoteOnly = !!emoteText && message.text.replace(/\s+/g, " ") === emoteText;
   const emojiOnly = /^[\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F\u200D\s]+$/u.test(message.text);
@@ -253,7 +250,7 @@ function sendWatch() {
   watchSent = Date.now();
   watchDelivery = watchDelivery.then(async () => {
     await chrome.runtime.sendMessage({ type: "smart-chat-watch-update", channel, intervals, playing });
-  }).catch((error) => console.warn("[Smart Chat] Watch time delivery failed", error));
+  }).catch(() => undefined);
 }
 
 function sampleWatch(stop = false) {
@@ -296,14 +293,6 @@ function normalizeAuthor(author: string): string {
   return author.trim().toLowerCase();
 }
 
-function isValidMode(value: unknown): value is Mode {
-  return (
-    value === "clean" ||
-    value === "smart" ||
-    value === "highlight"
-  );
-}
-
 function normalizeSettings(value: unknown): ChatSettings {
   if (!value || typeof value !== "object") {
     return DEFAULT_SETTINGS;
@@ -315,7 +304,6 @@ function normalizeSettings(value: unknown): ChatSettings {
   const savedRoles = data.roles;
 
   return {
-    mode: isValidMode(data.mode) ? data.mode : "smart",
     language: data.language === "en" ? "en" : "ru",
 
     filters: {
@@ -572,11 +560,15 @@ function injectStyles(): void {
     }
 
     /* Hide original Twitch and extension badges, but keep Smart Chat role labels */
-    .smart-chat-hide-badges button[data-a-target="chat-badge"] {
+    .smart-chat-hide-badges button[data-a-target="chat-badge"],
+    .smart-chat-hide-badges .seventv-chat-badge {
       display: none !important;
     }
 
     /* Hide graphical emotes from Twitch and emote extensions */
+    .smart-chat-hide-emotes .seventv-chat-message-body img,
+    .smart-chat-hide-emotes .seventv-chat-message-body video,
+    .smart-chat-hide-emotes [data-a-target="chat-line-message-body"] img,
     .smart-chat-hide-emotes [data-a-target="chat-message-text"] img,
     .smart-chat-hide-emotes [data-a-target="chat-message-text"] video,
     .smart-chat-hide-emotes [data-a-target="chat-message-text"] [data-a-target*="emote"],
@@ -585,8 +577,9 @@ function injectStyles(): void {
       display: none !important;
     }
 
-    [${EMOJI_ATTRIBUTE}] {
-      display: none !important;
+    ::highlight(smart-chat-hidden-emoji) {
+      color: transparent;
+      text-shadow: none;
     }
 
     [${QUICK_COPY_ATTRIBUTE}] {
@@ -620,20 +613,11 @@ function injectStyles(): void {
 }
 
 function getEnabledCategories() {
-  const { mode, filters } = settings;
-
+  const { filters } = settings;
   return {
-    spam:
-      filters.spam &&
-      (mode === "clean" || mode === "smart"),
-
-    questions:
-      filters.questions &&
-      (mode === "smart" || mode === "highlight"),
-
-    highlights:
-      filters.highlights &&
-      (mode === "smart" || mode === "highlight"),
+    spam: filters.spam,
+    questions: filters.questions,
+    highlights: filters.highlights,
   };
 }
 
@@ -695,9 +679,8 @@ function isSpamAuthorMessage(message: ChatMessage): boolean {
 }
 
 function getBadgeNames(element: HTMLElement): string[] {
-  return Array.from(element.querySelectorAll<HTMLImageElement>(
-    'button[data-a-target="chat-badge"] img'
-  ), (image) => image.getAttribute("alt") ?? "");
+  return Array.from(element.querySelectorAll<HTMLImageElement>(BADGE_SELECTOR),
+    image => image.alt || image.title || image.parentElement?.title || "");
 }
 
 function applyMessageVisibility(
@@ -805,6 +788,12 @@ function applyUserRoles(message: ChatMessage): UserRole[] {
     roles.every((role) => existingRoles.includes(role));
 
   if (sameRoles) {
+    for (const badge of existingBadges) {
+      const role = badge.getAttribute(ROLE_BADGE_ATTRIBUTE) as UserRole;
+      const label = getRoleLabel(role, settings.language);
+      if (badge.textContent !== label) badge.textContent = label;
+      badge.title = getRoleTitle(label, settings.language);
+    }
     return roles;
   }
 
@@ -991,79 +980,6 @@ function detectCrossUserCopyPasta(message: ChatMessage): void {
 
 /* Appearance and message tools */
 
-const EMOJI_PATTERN =
-  /(?:\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?(?:\u200D\p{Extended_Pictographic}(?:\uFE0F|\uFE0E)?(?:\p{Emoji_Modifier})?)*)|(?:\p{Regional_Indicator}{2})|(?:[0-9#*]\uFE0F?\u20E3)/gu;
-
-function applyEmojiVisibility(messageElement: HTMLElement): void {
-  const textContainer = messageElement.querySelector<HTMLElement>(
-    '[data-a-target="chat-message-text"]'
-  );
-
-  if (!textContainer) return;
-
-  if (!settings.hideEmoji) {
-    textContainer
-      .querySelectorAll<HTMLElement>(`[${EMOJI_ATTRIBUTE}]`)
-      .forEach((element) => {
-        element.replaceWith(document.createTextNode(element.textContent ?? ""));
-      });
-    return;
-  }
-
-  const walker = document.createTreeWalker(
-    textContainer,
-    NodeFilter.SHOW_TEXT
-  );
-
-  const textNodes: Text[] = [];
-  let current = walker.nextNode();
-
-  while (current) {
-    const parent = current.parentElement;
-    if (
-      parent &&
-      !parent.closest(
-        `a, button, [${EMOJI_ATTRIBUTE}], [data-a-target="emote"]`
-      )
-    ) {
-      textNodes.push(current as Text);
-    }
-    current = walker.nextNode();
-  }
-
-  for (const textNode of textNodes) {
-    const value = textNode.nodeValue ?? "";
-    EMOJI_PATTERN.lastIndex = 0;
-
-    if (!EMOJI_PATTERN.test(value)) continue;
-
-    EMOJI_PATTERN.lastIndex = 0;
-    const fragment = document.createDocumentFragment();
-    let lastIndex = 0;
-    let match: RegExpExecArray | null;
-
-    while ((match = EMOJI_PATTERN.exec(value)) !== null) {
-      if (match.index > lastIndex) {
-        fragment.append(
-          document.createTextNode(value.slice(lastIndex, match.index))
-        );
-      }
-
-      const hiddenEmoji = document.createElement("span");
-      hiddenEmoji.setAttribute(EMOJI_ATTRIBUTE, "true");
-      hiddenEmoji.textContent = match[0];
-      fragment.append(hiddenEmoji);
-      lastIndex = match.index + match[0].length;
-    }
-
-    if (lastIndex < value.length) {
-      fragment.append(document.createTextNode(value.slice(lastIndex)));
-    }
-
-    textNode.replaceWith(fragment);
-  }
-}
-
 function applyAppearance(message: ChatMessage): void {
   message.element.classList.toggle(
     "smart-chat-hide-badges",
@@ -1073,7 +989,7 @@ function applyAppearance(message: ChatMessage): void {
     "smart-chat-hide-emotes",
     settings.hideEmotes
   );
-  applyEmojiVisibility(message.element);
+  scheduleEmojiVisibility(settings.hideEmoji);
 }
 
 function applyQuickCopy(message: ChatMessage): void {
@@ -1147,9 +1063,11 @@ function applyMessageEffects(
 /* Settings */
 
 function refreshMessages(): void {
+  scheduleEmojiVisibility(settings.hideEmoji);
   document
     .querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)
     .forEach((element) => {
+      if (!isChatLine(element)) return;
       const analysis = messageAnalyses.get(element);
       const message = parseMessage(element);
 
@@ -1232,25 +1150,12 @@ function subscribeToContentRules(): void {
 /* Message parsing */
 
 function parseMessage(element: HTMLElement): ChatMessage | null {
-  const authorElement = element.querySelector<HTMLElement>(
-    '[data-a-target="chat-message-username"]'
-  );
-
-  const messageElement = element.querySelector<HTMLElement>(
-    '[data-a-target="chat-message-text"]'
-  );
-
-  if (!authorElement || !messageElement) {
-    return null;
-  }
-
-  const author =
-    authorElement.getAttribute("data-a-user") ??
-    authorElement.textContent?.trim() ??
-    "";
-
-  const messageText = messageElement.textContent?.trim() ||
-    Array.from(messageElement.querySelectorAll("img"), (image) => image.alt).filter(Boolean).join(" ");
+  const parts = findChatParts(element);
+  if (!parts) return null;
+  const { author: authorElement, body } = parts;
+  const author = authorElement.getAttribute("data-a-user") ||
+    authorElement.getAttribute("data-user") || authorElement.textContent?.trim() || "";
+  const messageText = readChatBody(body, authorElement);
 
   if (!author || !messageText) return null;
 
@@ -1316,31 +1221,10 @@ function processMessage(element: HTMLElement): void {
 /* DOM scanning */
 
 function scanMessages(root: ParentNode): void {
-  if (
-    root instanceof HTMLElement &&
-    root.matches(MESSAGE_SELECTOR)
-  ) {
-    processMessage(root);
-  }
-
-  root.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR).forEach(
-    processMessage
-  );
-}
-
-function processClosestMessage(target: Node): void {
-  const element =
-    target instanceof HTMLElement
-      ? target
-      : target.parentElement;
-
-  const messageElement = element?.closest<HTMLElement>(
-    MESSAGE_SELECTOR
-  );
-
-  if (messageElement) {
-    processMessage(messageElement);
-  }
+  if (root instanceof HTMLElement && isChatLine(root)) processMessage(root);
+  root.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR).forEach(element => {
+    if (isChatLine(element)) processMessage(element);
+  });
 }
 
 // Use Twitch's composer so its own login and chat restrictions still apply.
@@ -1410,14 +1294,14 @@ async function sendPipChatMessage(text: string): Promise<"sent" | "unavailable" 
 }
 
 function getPipChatRows() {
-  return Array.from(document.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)).slice(-150).flatMap((element) => {
+  return Array.from(document.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)).filter(isChatLine).slice(-150).flatMap((element) => {
     if ([HIDDEN_SPAM_CLASS, HIDDEN_CONTENT_CLASS, HIDDEN_BLACKLIST_CLASS, HIDDEN_BOT_CLASS]
       .some(name => element.classList.contains(name))) return [];
     const message = parseMessage(element);
-    const body = element.querySelector<HTMLElement>('[data-a-target="chat-message-text"]');
+    const body = findChatParts(element)?.body;
     if (!message || !body) return [];
     const badges = settings.hideBadges ? [] : Array.from(
-      element.querySelectorAll<HTMLImageElement>('button[data-a-target="chat-badge"] img'),
+      element.querySelectorAll<HTMLImageElement>(BADGE_SELECTOR),
       image => ({ src: image.currentSrc || image.src, label: image.alt })
     );
     const roles = Array.from(element.querySelectorAll<HTMLElement>(`[${ROLE_BADGE_ATTRIBUTE}]`), badge => ({
@@ -1428,7 +1312,7 @@ function getPipChatRows() {
     if (repeat) markers.push({ key: repeat.getAttribute(REPEAT_BADGE_ATTRIBUTE) ?? "", label: repeat.textContent ?? "" });
     const antiPaste = element.querySelector<HTMLElement>(`[${ANTI_PASTE_BADGE_ATTRIBUTE}]`);
     if (antiPaste) markers.push({ key: "copy", label: antiPaste.textContent ?? "" });
-    return [{ source: element, author: message.author, body, roles, badges, markers,
+    return [{ source: element, author: message.author, authorElement: message.authorElement, body, roles, badges, markers,
       color: getComputedStyle(message.authorElement).color,
       timestamp: element.querySelector<HTMLElement>('.chat-line__timestamp, [data-a-target="chat-timestamp"]')?.textContent?.trim() ?? "",
       copyText: settings.quickCopy ? message.text : null,
@@ -1458,26 +1342,59 @@ function initialize(): void {
   window.addEventListener("pagehide", flushStatistics);
   scanMessages(document);
 
-  observer = new MutationObserver((mutations) => {
-    for (const mutation of mutations) {
-      if (
-        mutation.type === "characterData" ||
-        mutation.type === "childList"
-      ) {
-        processClosestMessage(mutation.target);
-      }
+  const owned = [
+    `[${QUICK_COPY_ATTRIBUTE}]`, `[${ROLE_BADGE_ATTRIBUTE}]`,
+    `[${REPEAT_BADGE_ATTRIBUTE}]`, `[${ANTI_PASTE_BADGE_ATTRIBUTE}]`,
+  ].join(", ");
+  const outerLine = (node: Node): HTMLElement | null => {
+    const element = node instanceof HTMLElement ? node : node.parentElement;
+    let line = element?.closest<HTMLElement>(MESSAGE_SELECTOR) ?? null;
+    let parent = line?.parentElement?.closest<HTMLElement>(MESSAGE_SELECTOR);
+    while (parent) {
+      line = parent;
+      parent = parent.parentElement?.closest<HTMLElement>(MESSAGE_SELECTOR);
+    }
+    return line;
+  };
 
+  observer = new MutationObserver((mutations) => {
+    const lines = new Set<HTMLElement>();
+    let chatChanged = false;
+    for (const mutation of mutations) {
+      const target = mutation.target instanceof HTMLElement
+        ? mutation.target : mutation.target.parentElement;
+      if (target?.closest(owned)) continue;
+      const changed = [...mutation.addedNodes, ...mutation.removedNodes];
+      // Ignore our own badges and buttons. Their updates do not change chat text.
+      if (changed.length && changed.every(node =>
+        node instanceof HTMLElement && node.matches(owned))) continue;
+
+      const line = outerLine(mutation.target);
+      if (line) { lines.add(line); chatChanged = true; }
       for (const node of mutation.addedNodes) {
-        if (node instanceof HTMLElement) {
-          applyCleanupSettings(node);
-          scanMessages(node);
-        } else if (node.parentElement) {
-          applyCleanupSettings(node.parentElement);
-          processClosestMessage(node);
+        if (!(node instanceof HTMLElement)) continue;
+        applyCleanupSettings(node);
+        if (node.matches(MESSAGE_SELECTOR)) {
+          const outer = outerLine(node);
+          if (outer) { lines.add(outer); chatChanged = true; }
+        }
+        for (const child of node.querySelectorAll<HTMLElement>(MESSAGE_SELECTOR)) {
+          const outer = outerLine(child);
+          if (outer) { lines.add(outer); chatChanged = true; }
+        }
+      }
+      for (const node of mutation.removedNodes) {
+        if (node instanceof HTMLElement &&
+            (node.matches(MESSAGE_SELECTOR) || node.querySelector(MESSAGE_SELECTOR))) {
+          chatChanged = true;
         }
       }
     }
-    pipController?.refresh();
+    for (const line of lines) if (line.isConnected) processMessage(line);
+    if (chatChanged) {
+      scheduleEmojiVisibility(settings.hideEmoji);
+      pipController?.refresh();
+    }
   });
 
   observer.observe(document.body, {

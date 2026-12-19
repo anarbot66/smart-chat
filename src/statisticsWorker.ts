@@ -91,13 +91,13 @@ chrome.runtime.onMessage.addListener((message: StatsMessage, sender, respond) =>
         watch: watchKey ? session[watchKey] ?? null : null });
     }
   });
-  pending = task.catch((error) => { console.error("[Smart Chat] Statistics error", error); respond({ error: true }); });
+  pending = task.catch(() => { respond({ error: true }); });
   return true;
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
   pending = pending.then(() => chrome.storage.session.remove([STREAM_STATS_PREFIX + tabId, WATCH_SESSION_PREFIX + tabId]))
-    .catch((error) => console.error("[Smart Chat] Statistics cleanup error", error));
+    .catch(() => undefined);
 });
 
 // Window controls operate on the Twitch tab that opened Picture-in-Picture.

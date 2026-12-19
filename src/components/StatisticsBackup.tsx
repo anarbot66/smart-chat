@@ -42,8 +42,7 @@ export function StatisticsBackup({ language }: { language: "ru" | "en" }) {
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 10000);
       setStatus(t.exported);
-    } catch (error) {
-      console.error("[Smart Chat] Statistics export failed", error);
+    } catch {
       setStatus(t.error);
     }
   };

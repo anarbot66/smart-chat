@@ -1,3 +1,6 @@
+import { Info, ExternalLink, Link2, CircleDot, Tags, FolderGit2 } from "lucide-react";
+import { Settings2, MessageSquare, Palette, Filter, ChartNoAxesCombined, Wrench,
+  SlidersHorizontal, ListFilter, Users, PanelsTopLeft, WholeWord, ChartColumn, Clock, Copy, Eraser, PictureInPicture2 } from "lucide-react";
 
 import { useEffect, useState } from "react";
 import "./App.scss";
@@ -7,10 +10,26 @@ import { Statistics } from "./components/Statistics";
 import { WatchStatistics } from "./components/WatchStatistics";
 import { PipSettings } from "./components/PipSettings";
 
-type Mode = "clean" | "smart" | "highlight";
 type Language = "ru" | "en";
-type Tab = "general" | "filters" | "cleanup" | "content" | "roles" | "appearance" | "tools" | "statistics" | "watch-statistics" | "pip";
-type Category = "general" | "intelligence" | "appearance" | "filtering" | "tools" | "statistics";
+type Tab = "general" | "filters" | "cleanup" | "content" | "roles" | "appearance" | "tools" | "statistics" | "watch-statistics" | "pip" | "about" | "links";
+type Category = "general" | "intelligence" | "appearance" | "filtering" | "tools" | "statistics" | "about";
+
+const categoryIcons = {
+  general: Settings2, intelligence: MessageSquare, appearance: Palette,
+  filtering: Filter, statistics: ChartNoAxesCombined, tools: Wrench, about: Info,
+};
+const tabIcons = {
+  general: SlidersHorizontal, filters: ListFilter, roles: Users, appearance: PanelsTopLeft,
+  content: WholeWord, statistics: ChartColumn, "watch-statistics": Clock,
+  tools: Copy, cleanup: Eraser, pip: PictureInPicture2, about: Info, links: Link2,
+};
+
+const NAVIGATION_KEY = "smart-chat-navigation";
+const tabCategories: Record<Tab, Category> = {
+  general: "general", filters: "intelligence", roles: "appearance", appearance: "appearance",
+  content: "filtering", statistics: "statistics", "watch-statistics": "statistics",
+  tools: "tools", cleanup: "tools", pip: "tools", about: "about", links: "about",
+};
 
 type NavigationGroup = {
   key: Category;
@@ -45,7 +64,6 @@ type UserRoles = {
 };
 
 type ChatSettings = {
-  mode: Mode;
   language: Language;
   filters: Filters;
   roles: UserRoles;
@@ -65,7 +83,6 @@ const LANGUAGE_KEY = "smart-chat-language";
 const CONTENT_RULES_KEY = "smart-chat-content-rules";
 
 const DEFAULT_SETTINGS: ChatSettings = {
-  mode: "smart",
   language: "ru",
   filters: {
     spam: true,
@@ -116,17 +133,6 @@ const translations = {
     emptyRules: "Пока нет правил фильтрации",
     removeRule: "Удалить правило",
     duplicateRule: "Такое правило уже есть",
-    mode: "Режим работы",
-    modes: {
-      clean: "Чистый",
-      smart: "Умный",
-      highlight: "Важное",
-    },
-    descriptions: {
-      clean: "Убирает спам и повторяющиеся сообщения.",
-      smart: "Анализирует чат и выделяет главное.",
-      highlight: "Помогает замечать важные сообщения.",
-    },
     language: "Язык интерфейса",
     languageDescription: "Язык настроек расширения",
     filters: "Фильтрация сообщений",
@@ -198,17 +204,6 @@ const translations = {
     emptyRules: "No filtering rules yet",
     removeRule: "Remove rule",
     duplicateRule: "This rule already exists",
-    mode: "Operating mode",
-    modes: {
-      clean: "Clean",
-      smart: "Smart",
-      highlight: "Highlights",
-    },
-    descriptions: {
-      clean: "Removes spam and repeated messages.",
-      smart: "Analyzes chat and highlights what matters.",
-      highlight: "Helps you notice important messages.",
-    },
     language: "Interface language",
     languageDescription: "Extension settings language",
     filters: "Message filtering",
@@ -261,13 +256,24 @@ const translations = {
 };
 
 function App() {
-  const [mode, setMode] = useState<Mode>(DEFAULT_SETTINGS.mode);
   const [language, setLanguage] = useState<Language>(() => {
     return localStorage.getItem(LANGUAGE_KEY) === "en" ? "en" : "ru";
   });
 
   const [tab, setTab] = useState<Tab>("general");
   const [category, setCategory] = useState<Category>("general");
+  useEffect(() => {
+    let mounted = true;
+    void chrome.storage.local.get(NAVIGATION_KEY).then(data => {
+      const saved = data[NAVIGATION_KEY];
+      if (!mounted || typeof saved !== "string" || !Object.hasOwn(tabCategories, saved)) return;
+      const next = saved as Tab;
+      setTab(next);
+      setCategory(tabCategories[next]);
+    }).catch(() => undefined);
+    return () => { mounted = false; };
+  }, []);
+
   const [filters, setFilters] = useState<Filters>(DEFAULT_SETTINGS.filters);
   const [roles, setRoles] = useState<UserRoles>(DEFAULT_SETTINGS.roles);
   const [quickCopy, setQuickCopy] = useState(DEFAULT_SETTINGS.quickCopy);
@@ -293,7 +299,6 @@ function App() {
   useEffect(() => {
     chrome.storage.local.get(STORAGE_KEY, (result) => {
       if (chrome.runtime.lastError) {
-        console.error("[Smart Chat] Settings load error:", chrome.runtime.lastError.message);
         setSettingsLoaded(true);
         return;
       }
@@ -305,13 +310,6 @@ function App() {
           setLanguage(saved.language);
         }
 
-        if (
-          saved.mode === "clean" ||
-          saved.mode === "smart" ||
-          saved.mode === "highlight"
-        ) {
-          setMode(saved.mode);
-        }
 
         if (saved.filters) {
           setFilters({
@@ -365,7 +363,6 @@ function App() {
     if (!settingsLoaded) return;
 
     const settings: ChatSettings = {
-      mode,
       language,
       filters,
       roles,
@@ -384,19 +381,15 @@ function App() {
       { [STORAGE_KEY]: settings },
       () => {
         if (chrome.runtime.lastError) {
-          console.error("[Smart Chat] Settings save error:", chrome.runtime.lastError.message);
           return;
         }
-
-        console.info("[Smart Chat] Settings saved:", settings);
       }
     );
-  }, [mode, language, filters, roles, quickCopy, hideBadges, hideEmotes, hideEmoji, repeatLabels, antiPaste, antiPasteWindowSeconds, hideCookieBanner, blacklist, settingsLoaded]);
+  }, [language, filters, roles, quickCopy, hideBadges, hideEmotes, hideEmoji, repeatLabels, antiPaste, antiPasteWindowSeconds, hideCookieBanner, blacklist, settingsLoaded]);
 
   useEffect(() => {
     chrome.storage.local.get(CONTENT_RULES_KEY, (result) => {
       if (chrome.runtime.lastError) {
-        console.error("[Smart Chat] Content rules load error:", chrome.runtime.lastError.message);
         setContentRulesLoaded(true);
         return;
       }
@@ -450,11 +443,8 @@ function App() {
       { [CONTENT_RULES_KEY]: contentRules },
       () => {
         if (chrome.runtime.lastError) {
-          console.error("[Smart Chat] Content rules save error:", chrome.runtime.lastError.message);
           return;
         }
-
-        console.info("[Smart Chat] Content rules saved:", contentRules);
       }
     );
   }, [contentRules, contentRulesLoaded]);
@@ -644,11 +634,19 @@ function App() {
         },
       ],
     },
+    {
+      key: "about", label: language === "ru" ? "О проекте" : "About",
+      items: [
+        { key: "about", label: language === "ru" ? "О проекте" : "About" },
+        { key: "links", label: language === "ru" ? "Ссылки" : "Links" },
+      ],
+    },
   ];
 
   const selectTab = (nextTab: Tab, nextCategory: Category) => {
     setTab(nextTab);
     setCategory(nextCategory);
+    void chrome.storage.local.set({ [NAVIGATION_KEY]: nextTab }).catch(() => undefined);
   };
 
   return (
@@ -660,70 +658,59 @@ function App() {
       </header>
 
       <div className="settings-layout">
-        <nav className="sidebar" aria-label={t.title}>
-          {navigation.map((group) => (
-            <div className="sidebar-group" key={group.key}>
-              <button
-                type="button"
-                className={`sidebar-category ${category === group.key ? "active" : ""}`}
-                onClick={() => selectTab(group.items[0].key, group.key)}
-                aria-pressed={category === group.key}
-              >
-                {group.label}
-              </button>
-
-              <div className="sidebar-subcategories">
-                {group.items.map((item) => (
-                  <button
-                    type="button"
-                    key={item.key}
-                    className={`sidebar-subcategory ${tab === item.key ? "active" : ""}`}
-                    onClick={() => selectTab(item.key, group.key)}
-                    aria-current={tab === item.key ? "page" : undefined}
-                  >
-                    <span className="sidebar-indicator" aria-hidden="true" />
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </nav>
 
         <div className="content" key={tab}>
+        {tab === "about" && (
+          <section className="panel">
+            <div className="panel-heading"><div>
+              <h2>Smart Chat</h2>
+              <p>{language === "ru" ? "Расширение для чата Twitch" : "Twitch chat extension"}</p>
+            </div></div>
+            <p className="about-description">{language === "ru"
+              ? "Smart Chat помогает настроить чат Twitch, фильтровать сообщения, выделять важное и отслеживать статистику просмотра."
+              : "Smart Chat helps customize Twitch chat, filter messages, highlight important moments and track viewing statistics."}</p>
+          </section>
+        )}
+        {tab === "links" && (
+          <section className="panel">
+            <div className="panel-heading"><h2>{language === "ru" ? "Ссылки" : "Links"}</h2></div>
+            <div className="about-links">
+              <a href="https://github.com/anarbot66/smart-chat" target="_blank" rel="noreferrer">
+                <FolderGit2 size={20} aria-hidden="true" />
+                <span>GitHub<small>{language === "ru" ? "Репозиторий проекта" : "Project repository"}</small></span>
+                <ExternalLink size={15} aria-hidden="true" />
+              </a>
+              <a href="https://github.com/anarbot66/smart-chat/issues" target="_blank" rel="noreferrer">
+                <CircleDot size={20} aria-hidden="true" />
+                <span>GitHub Issues<small>{language === "ru" ? "Вы можете предложить исправления" : "Suggest fixes and report issues"}</small></span>
+                <ExternalLink size={15} aria-hidden="true" />
+              </a>
+              <a href="https://github.com/anarbot66/smart-chat/releases" target="_blank" rel="noreferrer">
+                <Tags size={20} aria-hidden="true" />
+                <span>{language === "ru" ? "Релизы" : "Releases"}<small>GitHub Releases</small></span>
+                <ExternalLink size={15} aria-hidden="true" />
+              </a>
+              <a href="https://t.me/godgamewinner" target="_blank" rel="noreferrer">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                  <path d="M21.6 3.3 2.8 10.6c-1.3.5-1.3 1.2-.2 1.5l4.8 1.5 1.9 5.8c.2.7.1 1 .8 1 .5 0 .8-.3 1-.5l2.3-2.3 4.9 3.6c.9.5 1.5.2 1.7-.9L23.4 5c.3-1.4-.5-2-1.8-1.7ZM9.2 13.3l9.5-6c.5-.3.9-.1.5.2l-7.8 7.1-.3 3.2-1.9-4.5Z"/>
+                </svg>
+                <span>Telegram<small>t.me/godgamewinner</small></span><ExternalLink size={15} aria-hidden="true" />
+              </a>
+              <a href="https://github.com/anarbot66" target="_blank" rel="noreferrer">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+                  <path d="M12 .9a11.1 11.1 0 0 0-3.5 21.6c.6.1.8-.2.8-.5v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.6-1.3-1.6-1-.7.1-.7.1-.7 1.1.1 1.7 1.1 1.7 1.1 1 1.7 2.6 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.2 1.2a11 11 0 0 1 5.8 0c2.2-1.5 3.2-1.2 3.2-1.2.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.3 5.7.4.4.8 1.1.8 2.2V22c0 .3.2.6.8.5A11.1 11.1 0 0 0 12 .9Z"/>
+                </svg>
+                <span>GitHub<small>github.com/anarbot66</small></span><ExternalLink size={15} aria-hidden="true" />
+              </a>
+            </div>
+          </section>
+        )}
         {tab === "pip" && <PipSettings language={language} />}
         {tab === "statistics" && <Statistics language={language} />}
         {tab === "watch-statistics" && <WatchStatistics language={language} />}
 
         {tab === "general" && (
           <>
-            <section className="panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>{t.mode}</h2>
-                  <p>{t.descriptions[mode]}</p>
-                </div>
-              </div>
-
-              <div className="mode-selector">
-                {(["clean", "smart", "highlight"] as Mode[]).map((item) => (
-                  <button
-                    key={item}
-                    type="button"
-                    className={`mode-card ${mode === item ? "active" : ""}`}
-                    onClick={() => setMode(item)}
-                    aria-pressed={mode === item}
-                  >
-                    <span className={`mode-symbol mode-${item}`}>
-                      {item === "clean" ? "◌" : item === "smart" ? "✳" : "✦"}
-                    </span>
-                    <span>{t.modes[item]}</span>
-                    {mode === item && <span className="mode-check">✓</span>}
-                  </button>
-                ))}
-              </div>
-            </section>
-
             <section className="panel">
               <div className="panel-heading">
                 <div>
@@ -1148,6 +1135,31 @@ function App() {
         )}
         </div>
       </div>
+      <nav className="bottom-navigation" aria-label={t.title}>
+        <div className="bottom-pages" aria-label={navigation.find(group => group.key === category)?.label}>
+          {navigation.find(group => group.key === category)?.items.map(item => {
+            const Icon = tabIcons[item.key];
+            return (
+              <button key={item.key} type="button" className={tab === item.key ? "active" : ""}
+                aria-current={tab === item.key ? "page" : undefined}
+                onClick={() => selectTab(item.key, category)}>
+                <Icon size={15} aria-hidden="true" />{item.label}
+              </button>
+            );
+          })}
+        </div>
+        <div className="bottom-categories">
+          {navigation.map(group => {
+            const Icon = categoryIcons[group.key];
+            return (
+              <button key={group.key} type="button" className={category === group.key ? "active" : ""}
+                aria-pressed={category === group.key} onClick={() => selectTab(group.items[0].key, group.key)}>
+                <Icon size={19} aria-hidden="true" /><span>{group.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </main>
   );
 }

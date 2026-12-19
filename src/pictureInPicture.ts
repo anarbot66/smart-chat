@@ -1,3 +1,5 @@
+import { removeEmoji } from "./engine/chatEmoji";
+import { BADGE_SELECTOR } from "./engine/chatDom";
 import { channelFromPath } from "./engine/statistics";
 import { DEFAULT_PIP_SETTINGS, normalizePipSettings, PIP_SETTINGS_KEY } from "./engine/pipSettings";
 import type { PipSettings } from "./engine/pipSettings";
@@ -7,6 +9,7 @@ type ChatRow = {
   source: HTMLElement;
   author: string;
   body: HTMLElement;
+  authorElement: HTMLElement;
   color: string;
   badges: { src: string; label: string }[];
   roles: { key: string; label: string }[];
@@ -76,19 +79,22 @@ const PIP_STYLE = `
   .sc-empty { color: #999; padding: 8px 0; font-size: 12px; }
 `;
 
-function copyBody(source: Node, doc: Document, into: Node, hideEmotes: boolean, hideEmoji: boolean) {
+function copyBody(source: Node, doc: Document, into: Node, hideEmotes: boolean, hideEmoji: boolean, author: HTMLElement) {
+  if (source === author) return;
   if (source instanceof HTMLElement &&
-      ((hideEmotes && (source.tagName === "IMG" || source.tagName === "VIDEO")) ||
+      (source.matches(BADGE_SELECTOR) || source.matches('[data-smart-chat-copy], [data-smart-chat-role], [data-smart-chat-repeat], [data-smart-chat-anti-paste], [aria-hidden="true"]') ||
+       (hideEmotes && (source.tagName === "IMG" || source.tagName === "VIDEO")) ||
        (hideEmoji && source.hasAttribute("data-smart-chat-emoji")))) return;
   if (source.nodeType === Node.TEXT_NODE) {
-    into.appendChild(doc.createTextNode(source.textContent ?? ""));
+    const text = source.textContent ?? "";
+    into.appendChild(doc.createTextNode(hideEmoji ? removeEmoji(text) : text));
   } else if (source instanceof HTMLImageElement) {
     const image = doc.createElement("img");
     image.src = source.currentSrc || source.src;
     image.alt = source.alt;
     into.appendChild(image);
   } else if (source instanceof HTMLElement) {
-    for (const child of source.childNodes) copyBody(child, doc, into, hideEmotes, hideEmoji);
+    for (const child of source.childNodes) copyBody(child, doc, into, hideEmotes, hideEmoji, author);
   }
 }
 
@@ -99,7 +105,8 @@ export function createPictureInPicture(
   let settings: PipSettings = DEFAULT_PIP_SETTINGS;
   let pip: Window | null = null;
   let video: HTMLVideoElement | null = null;
-  let placeholder: Comment | null = null;
+  let captured: MediaStream | null = null;
+  let preview: HTMLVideoElement | null = null;
   let channelPath = "";
   let chat: HTMLElement | null = null;
   let chatPanel: HTMLElement | null = null;
@@ -155,7 +162,7 @@ export function createPictureInPicture(
     chat.querySelector(".sc-empty")?.remove();
     let previous: ChildNode | null = null;
     for (const row of data) {
-      const signature = JSON.stringify([row.author, row.body.textContent,
+      const signature = JSON.stringify([row.author, row.body.innerHTML,
         Array.from(row.body.querySelectorAll("img"), image => [image.src, image.alt]), row.color,
         row.badges, row.roles, row.markers, row.highlight, row.roleHighlight,
         row.timestamp, row.copyText, row.hideEmotes, row.hideEmoji]);
@@ -193,7 +200,7 @@ export function createPictureInPicture(
         author.textContent = row.author + ":";
         if (row.color) author.style.color = row.color;
         node.appendChild(author);
-        for (const child of row.body.childNodes) copyBody(child, doc, node, row.hideEmotes, row.hideEmoji);
+        for (const child of row.body.childNodes) copyBody(child, doc, node, row.hideEmotes, row.hideEmoji, row.authorElement);
         for (const marker of row.markers) {
           const badge = doc.createElement("span");
           badge.className = "sc-marker";
@@ -207,7 +214,7 @@ export function createPictureInPicture(
           copy.title = getLanguage() === "ru" ? "Скопировать сообщение" : "Copy message";
           copy.setAttribute("aria-label", copy.title);
           copy.addEventListener("click", () => {
-            if (pip) void pip.navigator.clipboard.writeText(row.copyText!).catch(console.error);
+            if (pip) void pip.navigator.clipboard.writeText(row.copyText!).catch(() => undefined);
           });
           node.appendChild(copy);
         }
@@ -238,15 +245,13 @@ export function createPictureInPicture(
       for (const event of ["playing", "pause", "waiting", "ended"]) video.removeEventListener(event, playbackListener);
     }
     playbackListener = null;
-    if (video) {
-      video.classList.remove("sc-pip-video");
-      const resume = !video.paused && !video.ended;
-      if (placeholder?.isConnected) {
-        placeholder.replaceWith(video);
-        if (resume) void video.play().catch(console.error);
-      } else video.pause();
+    if (preview) {
+      preview.pause();
+      preview.srcObject = null;
     }
-    pip = null; video = null; placeholder = null; chat = null; chatPanel = null; layout = null; chatButton = null;
+    captured?.getTracks().forEach(track => track.stop());
+    pip = null; video = null; captured = null; preview = null;
+    chat = null; chatPanel = null; layout = null; chatButton = null;
     rows.clear();
     onPulse();
     tick();
@@ -270,16 +275,22 @@ export function createPictureInPicture(
       notify(getLanguage() === "ru" ? "Видеоплеер ещё не готов" : "The video player is not ready yet");
       return;
     }
-    const wasPlaying = !candidate.paused;
+    const capture = (candidate as HTMLVideoElement & {
+      captureStream?: () => MediaStream;
+    }).captureStream;
+    if (!capture) {
+      notify(getLanguage() === "ru" ? "Плеер не поддерживает захват видео" : "Video capture is unavailable");
+      return;
+    }
     opening = true;
     try {
+      // Keep the original player in place so Twitch and other extensions retain it.
+      captured = capture.call(candidate);
       // requestWindow must run directly from the user's click.
       const windowPip = await api()!.requestWindow({ width: 850, height: 440 });
       pip = windowPip;
       video = candidate;
       channelPath = location.pathname;
-      placeholder = document.createComment("Smart Chat video");
-      candidate.before(placeholder);
       const doc = windowPip.document;
       const style = doc.createElement("style");
       style.textContent = PIP_STYLE;
@@ -317,13 +328,13 @@ export function createPictureInPicture(
       button(ru ? "Перейти на стрим" : "Go to stream", "M14 4h6v6 M20 4l-9 9 M10 6H5v14h14v-5", () => {
         void chrome.runtime.sendMessage({ type: "smart-chat-pip-focus" }).then(result => {
           if (result?.ok) closePip();
-        }).catch(console.error);
+        }).catch(() => undefined);
       });
       button(ru ? "Свернуть" : "Minimize", "M5 16h14", closePip);
       button(ru ? "Закрыть стрим" : "Close stream", "M6 6l12 12 M18 6L6 18", () => {
         video?.pause();
         void chrome.runtime.sendMessage({ type: "smart-chat-pip-close" }).then(result => {
-          if (!result?.ok) console.warn("[Smart Chat] Could not close stream tab");
+          if (!result?.ok) video?.pause();
           closePip();
         }).catch(() => closePip());
       });
@@ -364,21 +375,29 @@ export function createPictureInPicture(
       chatPanel.append(chat, form, status);
       doc.body.append(top, layout);
       layout.append(videoArea, chatPanel);
-      candidate.classList.add("sc-pip-video");
-      videoArea.appendChild(candidate);
+      preview = doc.createElement("video");
+      preview.className = "sc-pip-video";
+      preview.muted = true;
+      preview.autoplay = true;
+      preview.playsInline = true;
+      preview.srcObject = captured;
+      videoArea.appendChild(preview);
+      void preview.play().catch(() => undefined);
       windowPip.addEventListener("pagehide", cleanup, { once: true });
       playbackListener = () => onPulse();
       for (const event of ["playing", "pause", "waiting", "ended"]) candidate.addEventListener(event, playbackListener);
       // Timers in the visible PiP window continue when the original tab is backgrounded.
       pulseTimer = windowPip.setInterval(() => { onPulse(); refresh(); }, 1000);
       onPulse();
-      if (wasPlaying) void candidate.play().catch(console.error);
       updateLayout();
       render();
-    } catch (error) {
-      console.warn("[Smart Chat] Picture-in-Picture unavailable", error);
+    } catch {
       notify(getLanguage() === "ru" ? "Не удалось открыть PiP" : "Could not open PiP");
       if (pip) { pip.close(); cleanup(); }
+      else {
+        captured?.getTracks().forEach(track => track.stop());
+        captured = null;
+      }
     } finally { opening = false; }
   };
   const notice = document.createElement("div");
@@ -398,7 +417,7 @@ export function createPictureInPicture(
     void open();
   });
   const tick = () => {
-    if (pip && (location.pathname !== channelPath || !placeholder?.isConnected)) {
+    if (pip && (location.pathname !== channelPath || !video?.isConnected)) {
       closePip();
       return;
     }
@@ -424,7 +443,7 @@ export function createPictureInPicture(
   controlObserver.observe(document.body, { childList: true, subtree: true });
   void chrome.storage.local.get(PIP_SETTINGS_KEY).then(data => {
     settings = normalizePipSettings(data[PIP_SETTINGS_KEY]); updateLayout();
-  }).catch(console.error);
+  }).catch(() => undefined);
   const onStorage = (changes: { [key: string]: chrome.storage.StorageChange }, area: string) => {
     if (area === "local" && changes[PIP_SETTINGS_KEY]) {
       settings = normalizePipSettings(changes[PIP_SETTINGS_KEY].newValue); updateLayout(); refresh();
